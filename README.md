@@ -21,6 +21,14 @@ El enlace de recuperación enviado por correo vuelve a la aplicación con una se
 
 La clave que se usa en el navegador debe ser pública (`publishable`/`anon`). **Nunca** incluyas una clave `service_role` o un secreto privado en estos archivos. La clave pública no sustituye las políticas RLS.
 
+### Escaneos con conexión intermitente
+
+Antes de publicar una versión de la web que incluya la cola offline, ejecuta `supabase-movimientos-offline.sql` en **Supabase > SQL Editor**. La migración crea una RPC idempotente que llama a la función existente `registrar_movimiento(text, integer)` y guarda su respuesta por usuario e identificador único. No reemplaza la lógica actual que modifica existencias. Si la función existente no está disponible o no devuelve un objeto JSON, detén el despliegue y revisa la definición de esa función en Supabase.
+
+Con la migración aplicada, publica la web actualizada. Los escaneos se guardan primero en IndexedDB de ese navegador y luego se envían a Supabase. Si la conexión se interrumpe, la cola se reintenta automáticamente al volver a conectarse, al reabrir el CRM con conexión o al regresar a la pestaña. El mismo identificador se usa en todos los intentos para que Supabase no repita el movimiento. La pantalla muestra los movimientos pendientes y bloquea cerrar el comprobante hasta confirmarlos; también permite reintentar manualmente.
+
+La cola es por perfil de navegador y usuario, no es una copia de respaldo de todos los movimientos ya sincronizados. No borres los datos del sitio ni cambies de navegador/dispositivo mientras haya pendientes. La página debe estar abierta y cargada para seguir escaneando sin conexión; esta función no instala una copia offline de los archivos de la aplicación. La lista local de solicitudes idempotentes en Supabase se conserva para reconocer reintentos antiguos.
+
 Para que las estadísticas incluyan descargos individuales, ejecuta `supabase-estadisticas.sql` por separado en SQL Editor. Registra el precio seleccionado en cada nuevo descargo sin comprobante y lo suma como venta; los descargos vinculados a un comprobante se excluyen para evitar duplicados. Los descargos anteriores a este cambio no se valoran retroactivamente porque no guardaban el precio seleccionado. Las estadísticas siguen siendo independientes del cierre de caja. La función de productos más vendidos también devuelve todos los productos individualmente, ordenados de mayor a menor; vuelve a ejecutar este archivo (o `supabase-pedidos.sql`) para aplicar esa actualización en Supabase.
 
 Para comprobar si existen ventas guardadas hoy (cambia la zona horaria por la de la caja):

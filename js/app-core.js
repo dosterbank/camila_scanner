@@ -168,6 +168,7 @@ function mostrar(session) {
   if (session.user.id !== uidActual) {
     uidActual = session.user.id;
     reiniciarUI(); cargarRol(uidActual); vista('inicio');
+    cargarMovimientosPendientes(uidActual);
   }
 }
 // Solo se recuerdan los correos en este dispositivo; las contraseñas nunca se guardan
