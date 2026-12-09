@@ -18,6 +18,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const fmt = n => '$' + (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
 const sinNombre = n => { const t = (n || '').trim(); return !t || /^sin nombre$/i.test(t); };
 const nombreValido = n => n.length >= 2 && /[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/.test(n) && !sinNombre(n);
+const norm = c => /^\d+$/.test(String(c)) ? String(c).replace(/^0+(?=\d)/, '') : String(c);
 
 let delta = 0, pedido = [], catalogo = [], indice = new Map(), cant = {}, precioElegido = {}, cola = Promise.resolve();
 let esAdmin = false, esPersonal = false, rolCargado = false, prods = [], uidActual = null, usuarioEmail = '';
@@ -363,13 +364,44 @@ async function cargarCatalogo() {
     let data;
     try { data = await traerTodos('id,codigo,nombre,cantidad,precio_normal,precio_en_vivo,precio_mayorista'); }
     catch (e) {
+      if (!errorDeColumnaCatalogo(e)) throw e;
       try { data = await traerTodos('id,codigo,nombre,cantidad'); }
-      catch (err) { data = await traerTodos('id,codigo,nombre'); }
+      catch (err) {
+        if (!errorDeColumnaCatalogo(err)) throw err;
+        data = await traerTodos('id,codigo,nombre');
+      }
     }   // si el rol no puede leer precios o existencias
     data.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es'));
+    const repeticiones = new Map();
+    data.forEach(producto => {
+      const codigo = String(producto.codigo ?? '').trim();
+      if (!codigo) return;
+      const clave = norm(codigo);
+      repeticiones.set(clave, (repeticiones.get(clave) || 0) + 1);
+    });
+    repeticiones.forEach((cantidad, codigo) => {
+      if (cantidad > 1) registrarErrorTecnico('catalogo', 'codigo_de_producto_repetido', {
+        codigo, repeticiones: cantidad, mensaje: 'Varios productos comparten el mismo código normalizado.'
+      });
+    });
     catalogo = data; indice = new Map(data.map(p => [p.codigo, p]));
     pintarCat(); pintarPedido();
-  } catch (e) { console.error(e); }
+  } catch (e) {
+    registrarErrorTecnico('catalogo', 'lectura_fallida', { mensaje: e.message });
+    console.error('No se pudo leer el catálogo de productos:', e);
+    if (!$('adm').classList.contains('oculto')) $('admCount').textContent = 'No se pudo actualizar el catálogo. Se conserva la última versión cargada.';
+    if (!$('inicio').classList.contains('oculto') && typeof avisar === 'function') {
+      avisar('No se pudo actualizar el catálogo. Revisa la conexión antes de continuar.');
+    }
+  }
+}
+function errorDeColumnaCatalogo(error) {
+  const mensaje = String(error && error.message || '');
+  return error && (
+    error.code === '42703'
+    || error.code === 'PGRST204'
+    || (error.code === '42501' && /column/i.test(mensaje))
+  );
 }
 function precioDe(codigo) {
   const p = indice.get(codigo), tipo = precioElegido[codigo] || 'precio_en_vivo', v = p && p[tipo];

@@ -137,6 +137,10 @@ async function agregarComboPedido() {
         avisar('No se agregó el combo: ' + e.message);
       }
       await cargarCatalogo();
+      registrarErrorTecnico('combos', 'registro_de_movimientos_fallido', {
+        codigo: item.componentes.map(p => p.codigo).join(','),
+        mensaje: e.message
+      });
       console.error('Error al registrar combo:', e);
     } finally {
       pintarPedido();
@@ -204,6 +208,9 @@ async function quitarLineaPedido(clave) {
       items.forEach(i => { if (i.estado === 'quitando') i.estado = estado; });
       await cargarCatalogo();
       avisar('No se pudo quitar el producto ni ajustar el inventario: ' + e.message);
+      registrarErrorTecnico('combos', 'reversion_de_movimientos_fallida', {
+        codigo: clave, mensaje: e.message
+      });
       console.error('Error al quitar una línea del pedido:', e);
     } finally {
       pintarPedido();

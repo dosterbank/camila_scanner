@@ -3,7 +3,10 @@ async function cargarAdmin() {
   try {
     // Los no admin piden solo las columnas que necesitan
     prods = await traerTodos(esAdmin ? '*' : 'id,codigo,nombre,cantidad,precio_normal,precio_en_vivo,precio_mayorista');
-  } catch (e) { return alert(e.message); }
+  } catch (e) {
+    registrarErrorTecnico('inventario', 'lectura_fallida', { mensaje: e.message });
+    return alert(e.message);
+  }
   prods.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es'));
   pintarAdm();
 }
@@ -100,7 +103,12 @@ async function guardarCampo(id, campo, v) {
   const val = campo === 'nombre' ? v.trim() : (v === '' ? null : parseFloat(v));
   if (campo === 'nombre' && !val) { alert('El nombre no puede quedar vacío.'); return pintarAdm(); }
   const { error } = await db.from('productos').update({ [campo]: val }).eq('id', id);
-  if (error) { alert(error.message); return pintarAdm(); }
+  if (error) {
+    registrarErrorTecnico('inventario', 'actualizacion_fallida', {
+      codigo: p.codigo, mensaje: error.message
+    });
+    alert(error.message); return pintarAdm();
+  }
   p[campo] = val;
   const c = indice.get(p.codigo); if (c) c[campo] = val;   // mantiene el catálogo del escáner al día
 }
@@ -110,8 +118,16 @@ async function ajustarStock(id, v) {
   const p = prods.find(x => x.id === id), d = (parseInt(v) || 0) - p.cantidad;
   if (!d) return;
   if (!confirm(`Ajustar "${p.nombre}": ${p.cantidad} → ${p.cantidad + d}?`)) return pintarAdm();
-  const { data, error } = await db.rpc('registrar_movimiento', { p_codigo: p.codigo, p_cantidad: d });
-  if (error) alert(error.message); else p.cantidad = data.total;
+  try {
+    const { data, error } = await db.rpc('registrar_movimiento', { p_codigo: p.codigo, p_cantidad: d });
+    if (error) throw error;
+    p.cantidad = data.total;
+  } catch (error) {
+    registrarErrorTecnico('inventario', 'ajuste_stock_fallido', {
+      codigo: p.codigo, mensaje: error.message
+    });
+    alert(error.message);
+  }
   pintarAdm();
 }
 async function reporte() {

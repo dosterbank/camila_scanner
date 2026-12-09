@@ -5,6 +5,7 @@ let baseMovimientosPendientes = null;
 let sincronizandoMovimientos = false;
 let temporizadorReintentoMovimientos = null;
 let demoraReintentoMovimientos = 2000;
+let ultimoCodigoEscaneado = '', horaUltimoEscaneo = 0;
 
 function abrirBaseMovimientosPendientes() {
   if (!('indexedDB' in window)) {
@@ -112,6 +113,7 @@ async function cargarMovimientosPendientes(usuarioId) {
   } catch (error) {
     if (uidActual !== usuarioId) return;
     avisar('No se pudo recuperar la cola local de movimientos: ' + error.message);
+    registrarErrorTecnico('movimientos', 'recuperacion_de_cola_fallida', { mensaje: error.message });
     console.error('Error al recuperar movimientos pendientes:', error);
   }
 }
@@ -151,6 +153,9 @@ async function aplicarRespuestaMovimiento(item, data, fechaMovimiento) {
       await guardarPrecioDescargo(item.movimientos[0]);
     } catch (error) {
       avisar('El descargo se registró, pero no se pudo guardar su precio para estadísticas: ' + error.message);
+      registrarErrorTecnico('estadisticas', 'precio_de_descargo_no_guardado', {
+        codigo: item.codigo, mensaje: error.message
+      });
       console.error('Error al guardar el precio del descargo:', error);
     }
   }
@@ -186,6 +191,9 @@ async function sincronizarMovimientosPendientes(usuarioId = uidActual) {
       } catch (error) {
         fallo = true;
         if (item) item.errorSync = error.message || 'No se pudo confirmar el movimiento.';
+        registrarErrorTecnico('movimientos', 'sincronizacion_fallida', {
+          codigo: registro.codigo, mensaje: error.message || 'No se pudo confirmar el movimiento.'
+        });
         console.error('Movimiento pendiente de sincronización:', registro.codigo, error);
         pintarPedido();
         if (navigator.onLine) programarReintentoMovimientos(usuarioId);
@@ -194,6 +202,7 @@ async function sincronizarMovimientosPendientes(usuarioId = uidActual) {
     }
   } catch (error) {
     fallo = true;
+    registrarErrorTecnico('movimientos', 'procesamiento_de_cola_fallido', { mensaje: error.message });
     console.error('No se pudo procesar la cola local de movimientos:', error);
     avisar('No se pudo leer la cola de movimientos: ' + error.message);
     programarReintentoMovimientos(usuarioId);
@@ -236,7 +245,29 @@ $('codigo').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const codigo = $('codigo').value.trim(); $('codigo').value = '';
-  if (!codigo || !delta || bloqueo) return;
+  if (!codigo) {
+    if (delta && !bloqueo) registrarErrorTecnico('escaneo', 'lectura_sin_codigo', {
+      mensaje: 'El lector envió Enter sin un código de producto.'
+    });
+    return;
+  }
+  if (!delta || bloqueo) {
+    registrarErrorTecnico('escaneo', 'codigo_ignorado', {
+      codigo,
+      mensaje: bloqueo ? 'Lectura recibida mientras se resolvía un producto sin nombre.' : 'Lectura recibida sin elegir entradas o descargos.'
+    });
+    return;
+  }
+  const ahora = Date.now();
+  const codigoNormalizado = norm(codigo);
+  const separacionMs = ahora - horaUltimoEscaneo;
+  if (codigoNormalizado === ultimoCodigoEscaneado && separacionMs >= 0 && separacionMs <= 350) {
+    registrarErrorTecnico('escaneo', 'codigo_repetido_rapidamente', {
+      codigo, separacionMs, mensaje: 'Se registró el escaneo repetido; no se descartó ninguna unidad.'
+    });
+  }
+  ultimoCodigoEscaneado = codigoNormalizado;
+  horaUltimoEscaneo = ahora;
   const p = indice.get(codigo);
   // Código que ya existe pero sin nombre: no se registra nada hasta ponerle nombre
   if (p && sinNombre(p.nombre)) { pedirNombre(codigo, true); return; }
@@ -290,6 +321,9 @@ function encolar(codigo) {
       item.estado = 'error';
       item.nombre = 'No se pudo guardar localmente: ' + error.message;
       item.errorSync = error.message;
+      registrarErrorTecnico('movimientos', 'guardado_local_fallido', {
+        codigo: item.codigo, mensaje: error.message
+      });
       console.error('No se pudo guardar el movimiento en la cola local:', error);
     }
     pintarPedido();
@@ -316,6 +350,9 @@ async function reintentarMovimientoPendiente(item) {
     } catch (error) {
       item.errorSync = error.message;
       avisar('No se pudo guardar el movimiento localmente: ' + error.message);
+      registrarErrorTecnico('movimientos', 'reintento_local_fallido', {
+        codigo: item.codigo, mensaje: error.message
+      });
       return;
     }
   }
@@ -362,9 +399,17 @@ async function guardarNombre() {
   }
   const { codigo, reg } = bloqueo;
   $('mBtn').disabled = true;
-  const { error } = await db.rpc('poner_nombre', { p_codigo: codigo, p_nombre: n });
-  $('mBtn').disabled = false;
-  if (error) { $('mErr').textContent = error.message; return; }
+  try {
+    const { error } = await db.rpc('poner_nombre', { p_codigo: codigo, p_nombre: n });
+    if (error) throw error;
+  } catch (error) {
+    $('mErr').textContent = error.message;
+    registrarErrorTecnico('escaneo', 'guardar_nombre_fallido', { codigo, mensaje: error.message });
+    console.error('No se pudo guardar el nombre del producto escaneado:', error);
+    return;
+  } finally {
+    $('mBtn').disabled = false;
+  }
   pedido.forEach(i => {
     if (i.codigo !== codigo) return;
     i.nombre = n;
@@ -440,6 +485,9 @@ $('lista').addEventListener('click', e => {
     const movimientos = pedido.flatMap(item => item.codigo === codigo ? item.movimientos : []);
     Promise.all(movimientos.map(guardarPrecioDescargo)).catch(error => {
       avisar('No se pudo actualizar el precio de uno o más descargos: ' + error.message);
+      registrarErrorTecnico('estadisticas', 'actualizacion_de_precio_fallida', {
+        codigo, mensaje: error.message
+      });
       console.error('Error al actualizar el precio de descargo:', error);
     });
   }

@@ -133,6 +133,12 @@
     <div class="card row"><input id="admBuscar" placeholder="Buscar producto" oninput="pintarAdm()" style="flex:1"><button onclick="imprimirInventario()">🖨 Imprimir inventario</button><button id="btnNuevoCod" class="v oculto" onclick="vista('cod')">+ Código nuevo</button>
       <small id="admCount" style="width:100%"></small></div>
     <div class="card lista inventario-lista"><table id="admTabla"><thead id="admHead"></thead><tbody id="admCuerpo"></tbody></table></div>
+    <div class="card">
+      <h3 style="margin-top:0">Registro técnico de este navegador</h3>
+      <p>Guarda localmente los últimos 250 errores. No se envía a Supabase; descarga el archivo para compartirlo con soporte.</p>
+      <button type="button" onclick="descargarLogErrores()">Descargar registro</button>
+      <p id="estadoLogErrores" role="status"></p>
+    </div>
     <div id="admMov" class="card oculto"><b>Movimientos</b>
       <div class="row"><input type="date" id="desde"><input type="date" id="hasta">
         <select id="fTipo"><option value="">Todos</option><option>Entrada</option><option>Descargo</option></select>
@@ -284,6 +290,7 @@
   </div>
 </div>
 
+<script src="js/error-log.js"></script>
 <script src="js/app-core.js"></script>
 <script src="js/scanner.js"></script>
 <script src="js/combos.js"></script>

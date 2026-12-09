@@ -1,6 +1,5 @@
 // ---------- CREAR CÓDIGOS (solo admin) ----------
 // "0012" y "12" se consideran el mismo código para no crear confusiones
-const norm = c => /^\d+$/.test(c) ? c.replace(/^0+(?=\d)/, '') : c;
 let codigosUsados = new Set(), creados = [];
 
 async function refrescarCodigos() {
@@ -50,7 +49,12 @@ async function crearCodigo() {
     Object.entries(precios).forEach(([k, v]) => { if (v !== '') fila[k] = parseFloat(v); });
     const { error } = await db.from('productos').insert(fila);
     if (error) {
-      if (error.code === '23505') { await refrescarCodigos(); sugerir(); return msg('Ese código ya existe; te sugerí otros.'); }
+      registrarErrorTecnico('productos', error.code === '23505' ? 'codigo_duplicado_al_guardar' : 'creacion_fallida', {
+        codigo, mensaje: error.message
+      });
+      if (error.code === '23505') {
+        await refrescarCodigos(); sugerir(); return msg('Ese código ya existe; te sugerí otros.');
+      }
       return msg(error.message);
     }
     codigosUsados.add(norm(codigo));
@@ -61,6 +65,9 @@ async function crearCodigo() {
     $('cMsg').className = 'e'; $('cMsg').textContent = `✓ Creado: ${codigo} · ${nombre}`;
     $('cNombre').focus();
     cargarCatalogo();
+  } catch (error) {
+    registrarErrorTecnico('productos', 'creacion_fallida', { codigo, mensaje: error.message });
+    msg('No se pudo guardar el producto: ' + error.message);
   } finally { $('cBtn').disabled = false; }
 }
 $('cNombre').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('cCodigo').focus(); } });
