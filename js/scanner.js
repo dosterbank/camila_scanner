@@ -6,6 +6,7 @@ let sincronizandoMovimientos = false;
 let temporizadorReintentoMovimientos = null;
 let demoraReintentoMovimientos = 2000;
 let ultimoCodigoEscaneado = '', horaUltimoEscaneo = 0;
+let cambiandoModo = false;
 
 function abrirBaseMovimientosPendientes() {
   if (!('indexedDB' in window)) {
@@ -228,18 +229,37 @@ window.addEventListener('offline', () => {
 
 setInterval(() => sincronizarMovimientosPendientes(), 15000);
 
-function modo(d) {
+async function modo(d) {
   if (d > 0 && !esAdmin) return;
-  if (pedido.length && delta && d !== delta) {
-    alert('Primero pulsa «Nuevo pedido» para cerrar el pedido actual.');
-    return;
+  if (cambiandoModo || d === delta) return;
+  cambiandoModo = true;
+  $('codigo').disabled = true;
+  try {
+    if (pedido.length && delta) {
+      avisar('Guardando el pedido actual antes de cambiar de modo…');
+      await cola;
+      if (pedido.some(i => ['pendiente', 'quitando', 'error_parcial'].includes(i.estado)
+        || (i.estado === 'error' && i.solicitudId))) {
+        throw new Error('Espera a que se sincronicen o resuelvan los movimientos pendientes.');
+      }
+      prepararComprobante();
+      await guardarPedido();
+      limpiarPedidoActual();
+    }
+    delta = d;
+    $('zonaEscaneo').classList.remove('oculto');
+    document.body.className = d > 0 ? 'entrada' : 'salida';
+    $('modoTxt').textContent = d > 0 ? 'Entradas' : 'Descargos';
+    $('codigo').disabled = false;
+    mostrarStockComboPedido();
+  } catch (error) {
+    avisar('No se pudo cambiar de modo: ' + error.message);
+    console.error('No se pudo guardar el pedido antes de cambiar de modo:', error);
+    $('codigo').disabled = !delta;
+  } finally {
+    cambiandoModo = false;
   }
-  if (!delta || !pedido.length) delta = d;
-  $('zonaEscaneo').classList.remove('oculto');
-  document.body.className = d > 0 ? 'entrada' : 'salida';
-  $('modoTxt').textContent = d > 0 ? 'Entradas' : 'Descargos';
-  $('codigo').disabled = false; $('codigo').focus();
-  mostrarStockComboPedido();
+  if (delta && !$('codigo').disabled) $('codigo').focus();
 }
 $('codigo').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
@@ -516,7 +536,12 @@ function pintarPedido() {
   const sp = ls.filter(l => !l.combo && l.precio == null).length;
   $('sinPrecio').textContent = sp ? `${sp} producto(s) sin precio seleccionado: no suman al total.` : '';
 }
+function limpiarPedidoActual() {
+  pedido = []; precioElegido = {}; compActual = null; limpiarCliente(); pintarPedido();
+  $('modalComp').classList.add('oculto'); $('estadoPedido').textContent = ''; $('estadoPedido').className = '';
+}
 async function nuevoPedido() {
+  if (cambiandoModo) return;
   if (!pedido.length && !hayCliente()) return;
   if (pedido.some(i => ['pendiente', 'quitando', 'error_parcial'].includes(i.estado)
     || (i.estado === 'error' && i.solicitudId))) return alert('Resuelve primero la operación de inventario pendiente o incompleta.');
@@ -526,7 +551,6 @@ async function nuevoPedido() {
     try { await guardarPedido(); }
     catch (e) { alert('No se pudo guardar el comprobante en Supabase: ' + e.message); return; }
   }
-  pedido = []; precioElegido = {}; compActual = null; limpiarCliente(); pintarPedido();
-  $('modalComp').classList.add('oculto'); $('estadoPedido').textContent = '';
+  limpiarPedidoActual();
   if (!$('codigo').disabled) $('codigo').focus();
 }
