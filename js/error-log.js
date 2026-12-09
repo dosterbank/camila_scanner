@@ -1,20 +1,54 @@
 const CLAVE_LOG_ERRORES = 'camila-log-errores-v1';
 const MAX_LOG_ERRORES = 250;
+const ZONA_HORARIA_LOG_ERRORES = 'America/Guayaquil';
+
+function fechaLogEcuador(fecha) {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: ZONA_HORARIA_LOG_ERRORES,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(fecha);
+  const parte = tipo => partes.find(item => item.type === tipo).value;
+  const milisegundos = String(fecha.getMilliseconds()).padStart(3, '0');
+  return `${parte('year')}-${parte('month')}-${parte('day')}T${parte('hour')}:${parte('minute')}:${parte('second')}.${milisegundos}-05:00`;
+}
 
 function leerLogErrores() {
   const contenido = localStorage.getItem(CLAVE_LOG_ERRORES);
   if (!contenido) return [];
   const registros = JSON.parse(contenido);
   if (!Array.isArray(registros)) throw new Error('El registro local de errores tiene un formato no válido.');
-  return registros;
+  return registros.map(registro => {
+    const convertir = fecha => {
+      if (typeof fecha !== 'string' || !fecha.endsWith('Z')) return fecha;
+      const instante = new Date(fecha);
+      return Number.isFinite(instante.getTime()) ? fechaLogEcuador(instante) : fecha;
+    };
+    const fecha = convertir(registro.fecha);
+    const ultimaFecha = convertir(registro.ultimaFecha);
+    return {
+      ...registro,
+      fecha,
+      ...(ultimaFecha ? { ultimaFecha } : {}),
+      ...(fecha !== registro.fecha ? { zonaHoraria: ZONA_HORARIA_LOG_ERRORES } : {})
+    };
+  });
 }
 
 function registrarErrorTecnico(categoria, evento, detalle = {}) {
+  const ahora = Date.now();
+  const fecha = new Date(ahora);
   const mensaje = detalle.mensaje && typeof detalle.mensaje === 'object'
     ? detalle.mensaje.message || String(detalle.mensaje)
     : String(detalle.mensaje || '');
   const registro = {
-    fecha: new Date().toISOString(),
+    fecha: fechaLogEcuador(fecha),
+    zonaHoraria: ZONA_HORARIA_LOG_ERRORES,
     categoria: String(categoria || 'aplicacion').slice(0, 60),
     evento: String(evento || 'error').slice(0, 80),
     codigo: detalle.codigo == null ? '' : String(detalle.codigo).slice(0, 100),
@@ -33,7 +67,6 @@ function registrarErrorTecnico(categoria, evento, detalle = {}) {
       console.warn('El registro de errores anterior no se pudo leer; se iniciará uno nuevo:', error);
       registros = [];
     }
-    const ahora = Date.now();
     let existente = null;
     for (let i = registros.length - 1; i >= 0; i--) {
       const fechaAnterior = Date.parse(registros[i].ultimaFecha || registros[i].fecha);
@@ -73,7 +106,7 @@ function descargarLogErrores() {
     const url = URL.createObjectURL(archivo);
     const enlace = document.createElement('a');
     enlace.href = url;
-    enlace.download = `camila-log-errores-${new Date().toISOString().slice(0, 10)}.json`;
+    enlace.download = `camila-log-errores-${fechaLogEcuador(new Date()).slice(0, 10)}.json`;
     document.body.appendChild(enlace);
     enlace.click();
     enlace.remove();
