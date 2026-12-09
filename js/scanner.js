@@ -7,6 +7,7 @@ let temporizadorReintentoMovimientos = null;
 let demoraReintentoMovimientos = 2000;
 let ultimoCodigoEscaneado = '', horaUltimoEscaneo = 0;
 let cambiandoModo = false;
+let cerrandoPedido = false;
 
 function abrirBaseMovimientosPendientes() {
   if (!('indexedDB' in window)) {
@@ -537,20 +538,34 @@ function pintarPedido() {
   $('sinPrecio').textContent = sp ? `${sp} producto(s) sin precio seleccionado: no suman al total.` : '';
 }
 function limpiarPedidoActual() {
+  clearTimeout(timerGuardado);
+  timerGuardado = null;
   pedido = []; precioElegido = {}; compActual = null; limpiarCliente(); pintarPedido();
   $('modalComp').classList.add('oculto'); $('estadoPedido').textContent = ''; $('estadoPedido').className = '';
+  ultimoCodigoEscaneado = ''; horaUltimoEscaneo = 0;
 }
 async function nuevoPedido() {
-  if (cambiandoModo) return;
+  if (cambiandoModo || cerrandoPedido) return;
   if (!pedido.length && !hayCliente()) return;
-  if (pedido.some(i => ['pendiente', 'quitando', 'error_parcial'].includes(i.estado)
-    || (i.estado === 'error' && i.solicitudId))) return alert('Resuelve primero la operación de inventario pendiente o incompleta.');
   if (!confirm('¿Cerrar este pedido y empezar uno nuevo? El inventario ya quedó registrado.')) return;
-  if (pedido.length) {
-    prepararComprobante();
-    try { await guardarPedido(); }
-    catch (e) { alert('No se pudo guardar el comprobante en Supabase: ' + e.message); return; }
+  cerrandoPedido = true;
+  try {
+    await cola;
+    if (pedido.some(i => ['pendiente', 'quitando', 'error_parcial'].includes(i.estado)
+      || (i.estado === 'error' && i.solicitudId))) {
+      throw new Error('Resuelve primero la operación de inventario pendiente o incompleta.');
+    }
+    if (pedido.length) {
+      prepararComprobante();
+      await guardarPedido();
+    }
+    limpiarPedidoActual();
+    if (!$('codigo').disabled) $('codigo').focus();
+  } catch (e) {
+    alert(e.message && e.message.includes('operación de inventario')
+      ? e.message
+      : 'No se pudo guardar el comprobante en Supabase: ' + e.message);
+  } finally {
+    cerrandoPedido = false;
   }
-  limpiarPedidoActual();
-  if (!$('codigo').disabled) $('codigo').focus();
 }
