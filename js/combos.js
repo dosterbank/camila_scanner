@@ -87,6 +87,7 @@ async function agregarComboPedido() {
     id: `combo-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     tipo: 'combo',
     comboId: combo.id,
+    usuarioId: uidActual,
     nombre: combo.nombre,
     cantidad: delta,
     precio: combo.precio,

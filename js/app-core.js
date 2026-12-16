@@ -32,6 +32,8 @@ const CLAVES_VIGILANCIA_SESION = {
 const DURACION_INACTIVIDAD_SESION = 3 * 60 * 60 * 1000;
 const ZONA_HORARIA_SESION = 'America/Guayaquil';
 let timerVigilanciaSesion = null, cerrandoSesionPorTiempo = false, razonCierreAutomatico = '';
+let comprobandoColaAntesDeCerrarSesion = false, cerrandoSesionManual = false;
+let revisionMostrarSesion = 0;
 
 // ---------- SESIÓN ----------
 async function iniciar() {
@@ -61,26 +63,53 @@ function cerrarSesionPorTiempo(motivo) {
     razonCierreAutomatico = '';
   });
 }
-function vigilarSesion(session) {
+async function cerrarSesionSiNoHayPendientes(usuarioId, motivo) {
+  if (cerrandoSesionPorTiempo || comprobandoColaAntesDeCerrarSesion) return false;
+  comprobandoColaAntesDeCerrarSesion = true;
+  try {
+    if (await hayMovimientosPendientes(usuarioId)) {
+      if (!$('app').classList.contains('oculto') && typeof avisar === 'function') {
+        avisar('La sesión permanecerá abierta mientras haya movimientos de inventario pendientes.');
+      }
+      return false;
+    }
+  } catch (error) {
+    registrarErrorTecnico('sesion', 'comprobacion_cola_antes_de_cerrar_fallida', {
+      mensaje: error.message
+    });
+    console.error('No se pudo comprobar la cola antes de cerrar la sesión:', error);
+    if (!$('app').classList.contains('oculto') && typeof avisar === 'function') {
+      avisar('No se pudo comprobar la cola; la sesión permanecerá abierta.');
+    }
+    return false;
+  } finally {
+    comprobandoColaAntesDeCerrarSesion = false;
+  }
+  if (uidActual && uidActual !== usuarioId) return false;
+  cerrarSesionPorTiempo(motivo);
+  return true;
+}
+async function vigilarSesion(session) {
+  if (cerrandoSesionPorTiempo) return false;
   const ahora = Date.now();
   const fechaHoy = fechaSesionEcuador(new Date(ahora));
   const usuarioGuardado = sessionStorage.getItem(CLAVES_VIGILANCIA_SESION.usuario);
   const fechaGuardada = sessionStorage.getItem(CLAVES_VIGILANCIA_SESION.fecha);
   const actividadGuardada = Number(sessionStorage.getItem(CLAVES_VIGILANCIA_SESION.actividad));
+  let motivoCierre = '';
   if (usuarioGuardado === session.user.id && fechaGuardada && Number.isFinite(actividadGuardada)) {
     if (fechaGuardada !== fechaHoy) {
-      cerrarSesionPorTiempo('La sesión se cerró automáticamente a la medianoche de Ecuador. Inicia sesión de nuevo.');
-      return false;
-    }
-    if (ahora - actividadGuardada >= DURACION_INACTIVIDAD_SESION) {
-      cerrarSesionPorTiempo('La sesión se cerró automáticamente después de 3 horas sin actividad. Inicia sesión de nuevo.');
-      return false;
+      motivoCierre = 'La sesión se cerró automáticamente a la medianoche de Ecuador. Inicia sesión de nuevo.';
+    } else if (ahora - actividadGuardada >= DURACION_INACTIVIDAD_SESION) {
+      motivoCierre = 'La sesión se cerró automáticamente después de 3 horas sin actividad. Inicia sesión de nuevo.';
     }
   } else {
     sessionStorage.setItem(CLAVES_VIGILANCIA_SESION.usuario, session.user.id);
     sessionStorage.setItem(CLAVES_VIGILANCIA_SESION.fecha, fechaHoy);
     sessionStorage.setItem(CLAVES_VIGILANCIA_SESION.actividad, String(ahora));
   }
+  if (motivoCierre
+    && await cerrarSesionSiNoHayPendientes(session.user.id, motivoCierre)) return false;
   clearInterval(timerVigilanciaSesion);
   timerVigilanciaSesion = setInterval(() => vigilarSesion(session), 30000);
   return true;
@@ -93,11 +122,13 @@ function registrarActividadSesion() {
   const fechaGuardada = sessionStorage.getItem(CLAVES_VIGILANCIA_SESION.fecha);
   const ultimaActividad = Number(sessionStorage.getItem(CLAVES_VIGILANCIA_SESION.actividad));
   if (fechaGuardada !== fechaSesionEcuador(new Date(ahora))) {
-    cerrarSesionPorTiempo('La sesión se cerró automáticamente a la medianoche de Ecuador. Inicia sesión de nuevo.');
+    cerrarSesionSiNoHayPendientes(uidActual,
+      'La sesión se cerró automáticamente a la medianoche de Ecuador. Inicia sesión de nuevo.');
     return;
   }
   if (!Number.isFinite(ultimaActividad) || ahora - ultimaActividad >= DURACION_INACTIVIDAD_SESION) {
-    cerrarSesionPorTiempo('La sesión se cerró automáticamente después de 3 horas sin actividad. Inicia sesión de nuevo.');
+    cerrarSesionSiNoHayPendientes(uidActual,
+      'La sesión se cerró automáticamente después de 3 horas sin actividad. Inicia sesión de nuevo.');
     return;
   }
   sessionStorage.setItem(CLAVES_VIGILANCIA_SESION.actividad, String(ahora));
@@ -116,9 +147,11 @@ document.addEventListener('visibilitychange', () => {
     const ahora = Date.now();
     const ultimaActividad = Number(sessionStorage.getItem(CLAVES_VIGILANCIA_SESION.actividad));
     if (fechaSesionEcuador(new Date(ahora)) !== sessionStorage.getItem(CLAVES_VIGILANCIA_SESION.fecha)) {
-      cerrarSesionPorTiempo('La sesión se cerró automáticamente a la medianoche de Ecuador. Inicia sesión de nuevo.');
+      cerrarSesionSiNoHayPendientes(uidActual,
+        'La sesión se cerró automáticamente a la medianoche de Ecuador. Inicia sesión de nuevo.');
     } else if (Number.isFinite(ultimaActividad) && ahora - ultimaActividad >= DURACION_INACTIVIDAD_SESION) {
-      cerrarSesionPorTiempo('La sesión se cerró automáticamente después de 3 horas sin actividad. Inicia sesión de nuevo.');
+      cerrarSesionSiNoHayPendientes(uidActual,
+        'La sesión se cerró automáticamente después de 3 horas sin actividad. Inicia sesión de nuevo.');
     }
   }
 });
@@ -144,9 +177,14 @@ function reiniciarUI() {
   limpiarWhatsApp();
   pintarPedido();
 }
-function mostrar(session) {
+async function mostrar(session) {
+  const revision = ++revisionMostrarSesion;
   const pideClave = !!session && modoClave;     // llegó por enlace del correo: primero debe crear su contraseña
-  if (session && !pideClave && !vigilarSesion(session)) return;
+  if (session && !pideClave) {
+    const sesionVigente = await vigilarSesion(session);
+    if (revision !== revisionMostrarSesion || !sesionVigente) return;
+  }
+  if (revision !== revisionMostrarSesion) return;
   document.body.classList.toggle('loginPage', !session && !pideClave);
   $('login').classList.toggle('oculto', !!session);
   $('clave').classList.toggle('oculto', !pideClave);
@@ -218,14 +256,35 @@ async function entrar() {
 $('pass').addEventListener('keydown', e => { if (e.key === 'Enter') entrar(); });
 cargarCorreos();
 async function salir() {
+  if (!uidActual || cerrandoSesionManual) return;
+  cerrandoSesionManual = true;
   $('errLogin').textContent = '';
-  const { error } = await db.auth.signOut({ scope: 'local' });
-  if (error) {
-    console.error('No se pudo cerrar la sesión:', error);
-    alert('No se pudo cerrar la sesión: ' + error.message);
-    return;
+  try {
+    let pendientes;
+    try {
+      pendientes = await hayMovimientosPendientes(uidActual);
+    } catch (error) {
+      registrarErrorTecnico('sesion', 'comprobacion_cola_antes_de_cerrar_fallida', {
+        mensaje: error.message
+      });
+      console.error('No se pudo comprobar la cola antes de cerrar la sesión:', error);
+      alert('No se pudo comprobar la cola; la sesión permanecerá abierta.');
+      return;
+    }
+    if (pendientes) {
+      alert('No puedes cerrar la sesión mientras haya movimientos de inventario pendientes. Espera a que se sincronicen.');
+      return;
+    }
+    const { error } = await db.auth.signOut({ scope: 'local' });
+    if (error) {
+      console.error('No se pudo cerrar la sesión:', error);
+      alert('No se pudo cerrar la sesión: ' + error.message);
+      return;
+    }
+    iniciar();
+  } finally {
+    cerrandoSesionManual = false;
   }
-  iniciar();
 }
 async function olvide() {
   const c = $('email').value.trim();

@@ -68,6 +68,14 @@ function leerMovimientosPendientes(usuarioId) {
   }));
 }
 
+async function hayMovimientosPendientes(usuarioId) {
+  if (!usuarioId) throw new Error('No se puede comprobar la cola sin un usuario identificado.');
+  if (pedido.some(item => item.usuarioId === usuarioId
+    && (['pendiente', 'quitando', 'error_parcial'].includes(item.estado)
+      || (item.estado === 'error' && item.solicitudId)))) return true;
+  return (await leerMovimientosPendientes(usuarioId)).length > 0;
+}
+
 function crearIdSolicitudMovimiento() {
   if (crypto.randomUUID) return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
