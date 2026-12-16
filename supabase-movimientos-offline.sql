@@ -33,23 +33,26 @@ declare
   v_usuario_id uuid := auth.uid();
   v_solicitud public.solicitudes_movimiento_idempotentes%rowtype;
   v_respuesta jsonb;
+  v_codigo text;
 begin
   if v_usuario_id is null then
     raise exception 'Se requiere una sesion iniciada.';
   end if;
-  if p_solicitud_id is null
-    or p_codigo is null
-    or length(btrim(p_codigo)) not between 1 and 100
-    or p_cantidad is null
-    or p_cantidad not between -999999 and 999999
-    or p_cantidad = 0 then
-    raise exception 'Los datos del movimiento no son validos.';
+  v_codigo := btrim(p_codigo);
+  if p_solicitud_id is null then
+    raise exception 'El identificador de solicitud no es valido.';
+  end if;
+  if v_codigo is null or length(v_codigo) not between 1 and 100 then
+    raise exception 'El codigo del movimiento no es valido: %', coalesce(v_codigo, '<nulo>');
+  end if;
+  if p_cantidad is null or p_cantidad not between -999999 and 999999 or p_cantidad = 0 then
+    raise exception 'La cantidad del movimiento no es valida: %', coalesce(p_cantidad::text, '<nula>');
   end if;
 
   insert into public.solicitudes_movimiento_idempotentes (
     usuario_id, solicitud_id, codigo, cantidad
   ) values (
-    v_usuario_id, p_solicitud_id, p_codigo, p_cantidad
+    v_usuario_id, p_solicitud_id, v_codigo, p_cantidad
   )
   on conflict (usuario_id, solicitud_id) do nothing;
 
@@ -59,14 +62,14 @@ begin
   where usuario_id = v_usuario_id and solicitud_id = p_solicitud_id
   for update;
 
-  if v_solicitud.codigo <> p_codigo or v_solicitud.cantidad <> p_cantidad then
+  if v_solicitud.codigo <> v_codigo or v_solicitud.cantidad <> p_cantidad then
     raise exception 'El identificador ya fue usado para otro movimiento.';
   end if;
   if v_solicitud.respuesta is not null then
     return v_solicitud.respuesta;
   end if;
 
-  select to_jsonb(public.registrar_movimiento(p_codigo, p_cantidad))
+  select to_jsonb(public.registrar_movimiento(v_codigo, p_cantidad))
   into v_respuesta;
 
   if v_respuesta is null or jsonb_typeof(v_respuesta) <> 'object' then

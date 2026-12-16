@@ -77,6 +77,21 @@ function crearIdSolicitudMovimiento() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+function normalizarRegistroMovimientoPendiente(registro) {
+  const codigo = String(registro.codigo ?? '').trim();
+  const cantidad = Number(registro.cantidad);
+  const solicitudId = String(registro.solicitudId || registro.id || '').trim();
+  const uuidValido = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(solicitudId);
+
+  if (!uuidValido) throw new Error('El identificador local del movimiento no es válido.');
+  if (!codigo || codigo.length > 100) throw new Error('El código del movimiento no es válido.');
+  if (!Number.isInteger(cantidad) || cantidad === 0 || Math.abs(cantidad) > 999999) {
+    throw new Error('La cantidad del movimiento no es válida.');
+  }
+
+  return { ...registro, solicitudId, codigo, cantidad };
+}
+
 function crearItemMovimientoPendiente(registro) {
   return {
     id: registro.solicitudId,
@@ -174,6 +189,15 @@ async function sincronizarMovimientosPendientes(usuarioId = uidActual) {
       if (uidActual !== usuarioId) break;
       const item = pedido.find(actual => actual.solicitudId === registro.solicitudId);
       try {
+        const registroValido = normalizarRegistroMovimientoPendiente(registro);
+        if (registroValido.codigo !== registro.codigo
+          || registroValido.cantidad !== registro.cantidad
+          || registroValido.solicitudId !== registro.solicitudId) {
+          await guardarMovimientoPendiente(registroValido);
+          registro.codigo = registroValido.codigo;
+          registro.cantidad = registroValido.cantidad;
+          registro.solicitudId = registroValido.solicitudId;
+        }
         if (!registro.fechaSolicitud) {
           registro.fechaSolicitud = new Date().toISOString();
           await guardarMovimientoPendiente(registro);
